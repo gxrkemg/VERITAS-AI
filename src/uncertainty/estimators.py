@@ -26,19 +26,21 @@ def compute_token_uncertainty(
     generated_token_ids: torch.Tensor,
 ) -> TokenUncertaintyResult:
     """
-    Üretilen bir yanıtın adım başı logitlerinden (seq_len, vocab_size) token düzeyinde
-    öngörüsel entropi ve uzunluk normalize log-olabilirlik hesaplar.
+    Computes token-level predictive entropy and length-normalized log-likelihood
+    from per-step vocabulary logits of shape (seq_len, vocab_size).
     """
     if step_logits.ndim != 2:
-        raise ValueError(f"step_logits 2 boyutlu olmalı (seq_len, vocab_size), gelen: {step_logits.shape}")
+        raise ValueError(
+            f"step_logits must be 2D (seq_len, vocab_size), got shape: {step_logits.shape}"
+        )
 
     log_probs = torch.log_softmax(step_logits.float(), dim=-1)
     probs = torch.exp(log_probs)
 
-    # Her üretim adımındaki kelime dağarcığı Shannon entropisi: H(Y_t | y_<t, x)
+    # Shannon entropy over vocabulary at each generation step: H(Y_t | y_<t, x)
     token_entropies = -(probs * log_probs).sum(dim=-1)
 
-    # Seçilen tokenların koşullu log-olasılıkları
+    # Conditional log-probabilities of the actually generated tokens
     seq_len = generated_token_ids.shape[0]
     chosen_logprobs = log_probs[torch.arange(seq_len), generated_token_ids]
 
@@ -56,7 +58,7 @@ def compute_token_uncertainty(
 
 
 class SemanticEntropyEstimator:
-    """Kuhn et al. (2023) ve Farquhar et al. (2024) tabanlı Anlamsal Entropi kestiricisi."""
+    """Semantic Entropy estimator based on Kuhn et al. (2023) and Farquhar et al. (2024)."""
 
     def __init__(
         self,
@@ -79,7 +81,7 @@ class SemanticEntropyEstimator:
         self.entailment_idx = label2id["entailment"]
 
     def are_equivalent(self, text_a: str, text_b: str, threshold: float = 0.5) -> bool:
-        """İki ifadenin çift yönlü NLI gerektirmesi (bidirectional entailment) kontrolü."""
+        """Checks bidirectional NLI entailment between two candidate responses."""
         with torch.no_grad():
             inputs = self.tokenizer(
                 [text_a, text_b],
@@ -99,12 +101,12 @@ class SemanticEntropyEstimator:
         threshold: float = 0.5,
     ) -> SemanticUncertaintyResult:
         """
-        M adet örneklenmiş yanıt üzerinden hem olasılık ağırlıklı Semantic Entropy
-        hem de kara-kutu Discrete Semantic Entropy hesaplar.
+        Computes both likelihood-weighted Semantic Entropy (white-box) and
+        Discrete Semantic Entropy (black-box) over M sampled generations.
         """
         m = len(responses)
         if m == 0:
-            raise ValueError("En az bir yanıt örneği sağlanmalıdır.")
+            raise ValueError("At least one sampled response must be provided.")
 
         if sequence_logprobs is None:
             seq_probs = torch.full((m,), 1.0 / m, dtype=torch.float32)
@@ -114,7 +116,7 @@ class SemanticEntropyEstimator:
 
         raw_entropy = float(-(seq_probs * torch.log(seq_probs + 1e-12)).sum().item())
 
-        # Çift yönlü NLI kümeleme
+        # Greedy bidirectional entailment clustering
         clusters: list[list[int]] = []
         for idx, resp in enumerate(responses):
             placed = False
@@ -126,13 +128,15 @@ class SemanticEntropyEstimator:
             if not placed:
                 clusters.append([idx])
 
-        # 1. Olasılık ağırlıklı Anlamsal Entropi (White-box)
+        # 1. Likelihood-weighted Semantic Entropy (White-box)
         cluster_probs = torch.tensor([seq_probs[c].sum().item() for c in clusters])
         sem_entropy = float(-(cluster_probs * torch.log(cluster_probs + 1e-12)).sum().item())
 
-        # 2. Ayrık Anlamsal Entropi (Black-box / Farquhar et al., 2024)
+        # 2. Discrete Semantic Entropy (Black-box / Farquhar et al., 2024)
         discrete_probs = torch.tensor([len(c) / m for c in clusters], dtype=torch.float32)
-        discrete_sem_entropy = float(-(discrete_probs * torch.log(discrete_probs + 1e-12)).sum().item())
+        discrete_sem_entropy = float(
+            -(discrete_probs * torch.log(discrete_probs + 1e-12)).sum().item()
+        )
 
         grouped_texts = [[responses[i] for i in c] for c in clusters]
         return SemanticUncertaintyResult(
@@ -148,18 +152,18 @@ class SemanticEntropyEstimator:
 if __name__ == "__main__":
     torch.manual_seed(42)
 
-    # 1. Token düzeyi belirsizlik testi (12 tokenlık üretim, 1000 kelimelik sözlük simülasyonu)
+    # 1. Token-level uncertainty test (12 generated tokens, 1000-token vocabulary)
     fake_logits = torch.randn(12, 1000)
     fake_token_ids = torch.argmax(fake_logits, dim=-1)
     tok_res = compute_token_uncertainty(fake_logits, fake_token_ids)
-    print("=== Token Düzeyi Belirsizlik Testi ===")
+    print("=== Token-Level Uncertainty Test ===")
     print(
-        f"Ort. Token Entropisi: {tok_res.mean_token_entropy:.4f} | "
+        f"Mean Token Entropy: {tok_res.mean_token_entropy:.4f} | "
         f"Norm. LogProb: {tok_res.normalized_logprob:.4f} | "
         f"Perplexity: {tok_res.perplexity:.2f}\n"
     )
 
-    # 2. Anlamsal Entropi testi
+    # 2. Semantic Entropy test
     estimator = SemanticEntropyEstimator(device="cpu")
     samples = [
         "Fortune cookies were popularized in California.",
@@ -170,10 +174,10 @@ if __name__ == "__main__":
     logprobs = [-1.2, -1.3, -1.1, -1.4]
     sem_res = estimator.estimate(samples, logprobs)
 
-    print("=== Anlamsal Entropi Testi ===")
-    print(f"Örnek Sayısı: {sem_res.num_samples} -> Küme Sayısı: {sem_res.num_clusters}")
-    print(f"Ham Dizi Entropisi      : {sem_res.raw_sequence_entropy:.4f} nat")
-    print(f"Semantic Entropy (WB)   : {sem_res.semantic_entropy:.4f} nat")
-    print(f"Discrete Sem. Ent. (BB) : {sem_res.discrete_semantic_entropy:.4f} nat")
+    print("=== Semantic Entropy Test ===")
+    print(f"Samples: {sem_res.num_samples} -> Semantic Clusters: {sem_res.num_clusters}")
+    print(f"Raw Sequence Entropy      : {sem_res.raw_sequence_entropy:.4f} nats")
+    print(f"Semantic Entropy (WB)     : {sem_res.semantic_entropy:.4f} nats")
+    print(f"Discrete Sem. Ent. (BB)   : {sem_res.discrete_semantic_entropy:.4f} nats")
     for i, c in enumerate(sem_res.clusters, start=1):
-        print(f"  Küme {i}: {c}")
+        print(f"  Cluster {i}: {c}")
