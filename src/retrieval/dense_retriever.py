@@ -15,7 +15,7 @@ class RetrievedPassage:
 
 
 class DenseEvidenceRetriever:
-    """BAAI/bge-base-en-v1.5 ve FAISS IndexFlatIP tabanlı yoğun kanıt erişimcisi."""
+    """Dense evidence retriever backed by BAAI/bge-base-en-v1.5 and FAISS IndexFlatIP."""
 
     def __init__(self, model_name: str = "BAAI/bge-base-en-v1.5", device: str = "cpu"):
         self.model_name = model_name
@@ -24,7 +24,7 @@ class DenseEvidenceRetriever:
         self.passages: list[str] = []
 
     def build_index(self, passages: list[str], batch_size: int = 32) -> None:
-        """Verilen pasaj listesini kodlar ve FAISS kosinüs benzerliği indeksini kurar."""
+        """Encodes passages and builds an L2-normalized FAISS cosine similarity index."""
         self.passages = list(passages)
         embeddings = self.encoder.encode(
             self.passages,
@@ -39,9 +39,9 @@ class DenseEvidenceRetriever:
         self.index.add(embeddings)
 
     def retrieve(self, claim: str, top_k: int = 3) -> list[RetrievedPassage]:
-        """Tek bir atomik iddia için en alakalı top-k pasajı döndürür."""
+        """Retrieves the top-k most relevant passages for a single atomic claim."""
         if self.index is None or not self.passages:
-            raise RuntimeError("Arama yapmadan önce build_index() çağrılmalıdır.")
+            raise RuntimeError("build_index() must be called before retrieve().")
 
         query_text = (
             f"{BGE_QUERY_PREFIX}{claim}"
@@ -73,7 +73,6 @@ class DenseEvidenceRetriever:
 
 
 if __name__ == "__main__":
-    # 02_nli_verifier_intro.py betiğindeki eksik pasaj senaryosunu test edelim
     sample_corpus = [
         "The Eiffel Tower is a wrought-iron lattice tower on the Champ de Mars in Paris, France, constructed from 1887 to 1889.",
         "The Eiffel Tower is the most visited monument with an entrance fee in the world: approximately 6.91 million people ascended it in 2015, and around 7 million annually.",
@@ -88,6 +87,6 @@ if __name__ == "__main__":
     test_claim = "The Eiffel Tower receives approximately seven million visitors each year."
     hits = retriever.retrieve(test_claim, top_k=2)
 
-    print(f"İddia: {test_claim}\n")
+    print(f"Claim: {test_claim}\n")
     for hit in hits:
-        print(f"  [Sıra {hit.rank} | Kosinüs Skoru: {hit.score:.4f}] {hit.text}")
+        print(f"  [Rank {hit.rank} | Cosine Score: {hit.score:.4f}] {hit.text}")

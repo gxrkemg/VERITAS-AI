@@ -27,7 +27,7 @@ class VerificationResult:
 
 
 class NLIEvidenceVerifier:
-    """DeBERTa-v3 tabanlı üç yönlü (entailment, neutral, contradiction) kanıt doğrulayıcı."""
+    """DeBERTa-v3 three-way (entailment, neutral, contradiction) evidence verifier."""
 
     def __init__(
         self,
@@ -41,12 +41,12 @@ class NLIEvidenceVerifier:
         self.model.to(self.device)
         self.model.eval()
 
-        # Etiket indekslerini model yapılandırmasından dinamik olarak eşle
+        # Dynamically map label indices from model configuration
         self.label2id = {v.lower(): int(k) for k, v in self.model.config.id2label.items()}
         self.id2label = {int(k): v.lower() for k, v in self.model.config.id2label.items()}
 
     def verify(self, claim: str, passages: list[RetrievedPassage]) -> VerificationResult:
-        """Getirilen top-k pasaja karşı atomik iddiayı toplu (batch) olarak doğrular."""
+        """Verifies an atomic claim against top-k retrieved passages in a single batch."""
         if not passages:
             return VerificationResult(
                 claim=claim,
@@ -93,7 +93,7 @@ class NLIEvidenceVerifier:
                 )
             )
 
-        # Birleştirme stratejisi: En belirleyici (en düşük neutral olasılıklı) pasajı seç
+        # Aggregation heuristic: select the most decisive passage (lowest neutral probability)
         decisive_idx = int(torch.argmin(probs[:, idx_neu]).item())
         best_probs = probs[decisive_idx]
         entropy = float(-(best_probs * torch.log(best_probs + 1e-12)).sum().item())
@@ -130,11 +130,14 @@ if __name__ == "__main__":
     for claim in test_claims:
         hits = retriever.retrieve(claim, top_k=2)
         res = verifier.verify(claim, hits)
-        print(f"İddia  : {res.claim}")
+        print(f"Claim  : {res.claim}")
         print(
-            f"Sonuç  : {res.predicted_label.upper()} "
-            f"(Entail: {res.entailment:.4f} | Neutral: {res.neutral:.4f} | Contradict: {res.contradiction:.4f} | Entropi: {res.nli_entropy:.4f})"
+            f"Result : {res.predicted_label.upper()} "
+            f"(Entail: {res.entailment:.4f} | Neutral: {res.neutral:.4f} | Contradict: {res.contradiction:.4f} | Entropy: {res.nli_entropy:.4f})"
         )
         for ps in res.passage_scores:
-            print(f"  -> Pasaj #{ps.passage_id} (Erişim: {ps.retrieval_score:.4f}): {ps.predicted_label} ({ps.entailment:.3f} / {ps.neutral:.3f} / {ps.contradiction:.3f})")
+            print(
+                f"  -> Passage #{ps.passage_id} (Retrieval: {ps.retrieval_score:.4f}): "
+                f"{ps.predicted_label} ({ps.entailment:.3f} / {ps.neutral:.3f} / {ps.contradiction:.3f})"
+            )
         print()
