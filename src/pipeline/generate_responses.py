@@ -11,7 +11,7 @@ def build_prompt(tokenizer, question: str) -> str:
     messages = [
         {
             "role": "system",
-            "content": "Answer the factual question concisely in one or two clear sentences.",
+            "content": "Answer the factual question directly in a single concise sentence without extra commentary.",
         },
         {"role": "user", "content": question},
     ]

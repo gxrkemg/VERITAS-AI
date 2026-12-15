@@ -85,7 +85,8 @@ def run_feature_extraction(
             ref_answer = rec["reference_answer"]
 
             # 1. Evidence Retrieval + Batch NLI Verification
-            passages = retriever.retrieve(primary_answer, top_k=top_k)
+            retrieval_query = f"{question} {primary_answer}"
+            passages = retriever.retrieve(retrieval_query, top_k=top_k)
             ver_res = verifier.verify(primary_answer, passages)
             max_ret_score = passages[0].score if passages else 0.0
 
