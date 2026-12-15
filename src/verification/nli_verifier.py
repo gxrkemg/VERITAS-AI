@@ -138,6 +138,6 @@ if __name__ == "__main__":
         for ps in res.passage_scores:
             print(
                 f"  -> Passage #{ps.passage_id} (Retrieval: {ps.retrieval_score:.4f}): "
-                f"{ps.predicted_label} ({ps.entailment:.3f} / {ps.neutral:.3f} / {ps.contradiction:.3f})"
+                f"{ps.predicted_label} ({ps.entailment:.3f} / {ps.neutral:.3f} / {ps.contradiction:.3f})" 
             )
         print()
